@@ -2,7 +2,7 @@
 
 A [libretro](https://www.libretro.com/) core around
 [DSperate](https://github.com/beebono/DSperate), the Nintendo DS emulator that
-reimplements DraStic's techniques. DSperate is a submodule pinned to a release (v3.3.0);
+reimplements DraStic's techniques. DSperate is a submodule pinned to a release (v4.2.0);
 this repository adds only the libretro wrapper and its build.
 
 Made for [plorpOS](https://github.com/thwonp/plorpOS) on the Anbernic RG Rotate,
@@ -31,6 +31,7 @@ where it runs 2.4-3.2x faster than melonDS DS on the same frames.
 | option | values (default in bold) | what |
 |---|---|---|
 | `dsperate_jit` | **enabled**, disabled | JIT recompiler |
+| `dsperate_timing` | **classic**, fast, exact, turbo | CPU timing model, applied when a game starts. `classic` is DSperate 3.x's fast model; `fast` (DSperate 4.x's default), `exact` and `turbo` are DSperate's own. See below |
 | `dsperate_frameskip` | **auto**, slotplus, disabled | frame skip when the frontend asks (below): `auto` skips the frames it flags, `slotplus` skips whole display periods |
 | `dsperate_slot2` | **empty**, rumble pak | slot 2 when no GBA game is chosen. `rumble pak` needs a frontend with a rumble motor. Off by default: a device in slot 2 costs CPU in games that poll the slot (Golden Sun: Dark Dawn on a TrimUI Brick: 0 frame skips without a pak, 456 with one), and DSperate has no list of the games that use it |
 | `dsperate_gba_game` | **none**, then the GBA games the DS game accepts | the list is rebuilt when a game loads, from `$DSPERATE_GBA_DIR` or the `Game Boy Advance` folder beside the DS one, filtered by DSperate's own dual-slot table. A GBA game's save is `<save dir>/<name>.sav` |
@@ -40,6 +41,26 @@ where it runs 2.4-3.2x faster than melonDS DS on the same frames.
 
 A frontend only accepts a stored value the core offers, so `dsperate_gba_game`
 is declared again after the DS game is known and before its value is read.
+
+## CPU timing: why `classic` is the default
+
+DSperate 4.0 made its fast timing model charge the ARM9 less per memory access
+and per jump (data 5 -> 3, refill 4 -> 3 by 4.2.0), so games run at the frame
+rates the exact model gives them (Okamiden, Dragon Ball: Origins). A game that
+fills its spare time then does more work each frame. On an RG35XX SP
+(Cortex-A53, 1.5 GHz) that cost 3D-heavy games up to 9 % more time a frame:
+
+| game (60 s, RG35XX SP) | 4.2.0 `fast` vs 3.3.0 | 4.2.0 `classic` vs 3.3.0 |
+|---|---|---|
+| Golden Sun: Dark Dawn | +8.9 % | +1.6 % |
+| Pokemon Pearl (3D title) | +7.2 % | 0.0 % |
+| Mario Kart DS | +1.1 % | +1.1 % |
+| GTA: Chinatown Wars | -12.3 % | -12.0 % |
+| Metroid Prime Hunters | -4.8 % | -6.9 % |
+
+`classic` keeps 3.x's costs and so 3.x's frame rates in the games 4.0 sped up.
+Pick `fast` on a device with headroom. `DS_TIMING` and `DS_FAST` in the
+environment still override the option.
 
 ## Frame skip - read this before tuning audio
 

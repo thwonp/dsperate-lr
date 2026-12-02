@@ -20,6 +20,7 @@
 #if DSPERATE_JIT
 #include "core/cpu/jit/jit.h"
 #endif
+#include "core/cpu/timing_mode.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -198,6 +199,7 @@ void declare_options() {
   for (const std::string& n : analog_names) analog_decl += "|" + n;
   const retro_variable vars[] = {
     {"dsperate_jit", "JIT recompiler (restart); enabled|disabled"},
+    {"dsperate_timing", "CPU timing (restart); classic|fast|exact|turbo"},
     {"dsperate_frameskip", "Frameskip, when the frontend asks for it (restart); auto|slotplus|disabled"},
     {"dsperate_slot2", "Slot 2 without a GBA game (restart); empty|rumble pak"},
     {"dsperate_gba_game", gba_decl.c_str()},
@@ -207,6 +209,21 @@ void declare_options() {
     {nullptr, nullptr},
   };
   env_cb(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable*>(vars));
+}
+
+// dsperate_timing: DSperate's CPU timing model, set before the game's first instruction and the JIT's
+// stubs. classic is DSperate 3.x's fast model (ARM9 data 5, refill 4): DSperate 4.0 made the ARM9 cheaper
+// (4.2.0: 3 and 3) to match the exact model's frame rates, and a game that fills its spare time then does
+// more each frame - Golden Sun: Dark Dawn +8.9 % CPU time a frame on the RG35XX SP's A53 (plorpos-me11).
+// fast, exact and turbo are DSperate's own (core/cpu/timing_mode.h). DS_TIMING / DS_FAST still win.
+// A change between games in one process keeps the JIT stubs' refill constant (jit::attach re-emits them
+// only when the model changes): fast -> classic gave the same frames and speed as a fresh classic process.
+void apply_timing() {
+  if (std::getenv("DS_TIMING") || std::getenv("DS_FAST")) return;
+  const std::string t = opt("dsperate_timing");
+  const bool classic = !ds::set_timing(t.c_str());   // "classic" (or anything else) is not one of DSperate's
+  if (classic) { ds::set_timing("fast"); ds::g_fast.d9 = 5; ds::g_fast.r9 = 4; }
+  log(RETRO_LOG_INFO, "dsperate: CPU timing %s\n", classic ? "classic" : ds::timing_name());
 }
 
 void fill_slot2() {
@@ -558,6 +575,7 @@ RETRO_API bool retro_load_game(const retro_game_info* game) {
   scan_analog();
   declare_options();
   read_options();
+  apply_timing();
   { const std::string f = opt("dsperate_frameskip");
     fs_mode = f == "disabled" ? Skip::Off : f == "slotplus" ? Skip::Period : Skip::Frame; }
   fill_slot2();   // before anything runs: a game looks for slot 2 in its first frames
