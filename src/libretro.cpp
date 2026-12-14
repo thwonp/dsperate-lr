@@ -4,9 +4,11 @@
 // The core library (DSperate/src/core) is driven the way DSperate's own
 // headless frontend drives it: load_bios, reset, load_rom, direct boot, JIT
 // attach, then one run_frame() per retro_run(). Everything a frontend owns -
-// pacing, presenting, audio output, thread placement - is the libretro
-// frontend's here, so DSperate's thread layout stays off and its threads run
-// at normal priority.
+// pacing, presenting, audio output - is the libretro frontend's here. Thread
+// placement is shared: with dsperate_threads = layout (the default) the
+// thread that loads and runs the game becomes DSperate's emulation thread and
+// its workers each get a core, as in DSperate's own frontend; the frontend
+// thread's affinity is given back at unload. Threads run at normal priority.
 #include "libretro.h"
 
 #include "core/nds.h"
@@ -32,6 +34,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <sched.h>
 
 namespace {
 
@@ -91,6 +94,31 @@ std::string dir(unsigned cmd) {
 void read_options() {
   retro_variable v{"dsperate_jit", nullptr};
   jit_on = !(env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value && !std::strcmp(v.value, "disabled"));
+}
+
+// DSperate's thread layout (dsperate_threads), read before the game boots: its
+// 2D and 3D workers are placed as they start. The emulation role is the
+// calling thread's, so its affinity is saved here and restored at unload (a
+// resident frontend runs other cores on it next). MKDS races, RG35XX SP: the
+// free threads left ~520 of 2650 frames unpresented in 45 s, the layout ~15.
+bool layout_on = false;
+cpu_set_t layout_saved;
+
+void apply_layout() {
+  retro_variable v{"dsperate_threads", nullptr};
+  if (env_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value && !std::strcmp(v.value, "free")) return;
+  layout_on = sched_getaffinity(0, sizeof layout_saved, &layout_saved) == 0;
+  if (!layout_on) return;
+  ds::latch_worker_sched();
+  ds::set_thread_layout(true);
+  ds::place_current_thread(ds::ThreadRole::Emu);
+}
+
+void undo_layout() {
+  if (!layout_on) return;
+  ds::set_thread_layout(false);
+  sched_setaffinity(0, sizeof layout_saved, &layout_saved);
+  layout_on = false;
 }
 
 // Battery saves are the frontend's (RETRO_MEMORY_SAVE_RAM, a raw chip image,
@@ -200,6 +228,7 @@ void declare_options() {
   const retro_variable vars[] = {
     {"dsperate_jit", "JIT recompiler (restart); enabled|disabled"},
     {"dsperate_timing", "CPU timing (restart); classic|fast|exact|turbo"},
+    {"dsperate_threads", "Thread layout (restart); layout|free"},
     {"dsperate_frameskip", "Frameskip, when the frontend asks for it (restart); auto|slotplus|disabled"},
     {"dsperate_slot2", "Slot 2 without a GBA game (restart); empty|rumble pak"},
     {"dsperate_gba_game", gba_decl.c_str()},
@@ -565,12 +594,13 @@ RETRO_API bool retro_load_game(const retro_game_info* game) {
   retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;   // DSperate's 0xAARRGGBB, alpha ignored
   if (!env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt)) return false;
   rom_path = game->path;
+  apply_layout();
   nds = std::make_unique<ds::NDS>();
   // The options are read after the GBA games this DS game reads are known and
   // listed (a stored choice is only accepted if it is offered).
   rumble_if = {};
   have_rumble = env_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble_if) && rumble_if.set_rumble_state;
-  if (!boot()) { nds.reset(); return false; }
+  if (!boot()) { nds.reset(); undo_layout(); return false; }
   scan_gba();
   scan_analog();
   declare_options();
@@ -621,6 +651,7 @@ RETRO_API void retro_unload_game(void) {
   if (jit_on) ds::jit::detach(*nds);
 #endif
   nds.reset();
+  undo_layout();
   state_size = 0;
   // The frontend may stay up between games: don't keep a state's 6 MB.
   std::vector<ds::u8>().swap(state_w.data());

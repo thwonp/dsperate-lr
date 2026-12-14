@@ -2,7 +2,7 @@
 
 A [libretro](https://www.libretro.com/) core around
 [DSperate](https://github.com/beebono/DSperate), the Nintendo DS emulator that
-reimplements DraStic's techniques. DSperate is a submodule pinned to a release (v4.2.0);
+reimplements DraStic's techniques. DSperate is a submodule pinned to a release (v4.6.0);
 this repository adds only the libretro wrapper and its build.
 
 Made for [plorpOS](https://github.com/thwonp/plorpOS) on the Anbernic RG Rotate,
@@ -32,6 +32,7 @@ where it runs 2.4-3.2x faster than melonDS DS on the same frames.
 |---|---|---|
 | `dsperate_jit` | **enabled**, disabled | JIT recompiler |
 | `dsperate_timing` | **classic**, fast, exact, turbo | CPU timing model, applied when a game starts. `classic` is DSperate 3.x's fast model; `fast` (DSperate 4.x's default), `exact` and `turbo` are DSperate's own. See below |
+| `dsperate_threads` | **layout**, free | thread placement, applied when a game starts. `layout` is DSperate's own frontend's: emulation on one core (the frontend thread that runs the game), the 2D engines and 3D bands on the others. `free` lets them move. See below |
 | `dsperate_frameskip` | **auto**, slotplus, disabled | frame skip when the frontend asks (below): `auto` skips the frames it flags, `slotplus` skips whole display periods |
 | `dsperate_slot2` | **empty**, rumble pak | slot 2 when no GBA game is chosen. `rumble pak` needs a frontend with a rumble motor. Off by default: a device in slot 2 costs CPU in games that poll the slot (Golden Sun: Dark Dawn on a TrimUI Brick: 0 frame skips without a pak, 456 with one), and DSperate has no list of the games that use it |
 | `dsperate_gba_game` | **none**, then the GBA games the DS game accepts | the list is rebuilt when a game loads, from `$DSPERATE_GBA_DIR` or the `Game Boy Advance` folder beside the DS one, filtered by DSperate's own dual-slot table. A GBA game's save is `<save dir>/<name>.sav` |
@@ -61,6 +62,24 @@ fills its spare time then does more work each frame. On an RG35XX SP
 `classic` keeps 3.x's costs and so 3.x's frame rates in the games 4.0 sped up.
 Pick `fast` on a device with headroom. `DS_TIMING` and `DS_FAST` in the
 environment still override the option.
+
+## Threads: why `layout` is the default
+
+DSperate draws a frame's 2D and 3D on worker threads beside the emulation.
+Left free, the scheduler moves them onto the core that runs the game and
+presents it. In Mario Kart DS's races on an RG35XX SP that showed as frames the
+frontend could not present in time, though each one took only 11-12 ms:
+
+| Mario Kart DS race, 45 s, RG34XXSP (H700) | frames not presented | 3D skipped | on screen |
+|---|---|---|---|
+| 3.3.0 | 479-504 of 2650 | ~440 | ~48 fps |
+| 4.2.0, free | 519-530 | ~437 | ~48 fps |
+| 4.2.0, layout | 14-15 | ~80 | ~59.4 fps |
+| 4.6.0, layout | 4-6 | 1-4 | ~59.5 fps |
+
+Run alone (one thread presenting nothing), the race's frame drops from 12.3 to
+9.7 ms with the layout. The calling thread's affinity is restored when the game
+unloads. `DS_PIN` in the environment still overrides the cores per role.
 
 ## Frame skip - read this before tuning audio
 
